@@ -1,171 +1,151 @@
-name: GMR cross-model sweep
+name: GMR cross-model sweep v1
 
 on:
-  push:
-    branches:
-      - agent/gmr-pilot
+  pull_request:
+    branches: [main]
     paths:
-      - "research/gmr/gmr_pilot.py"
+      - "research/gmr/**"
       - ".github/workflows/gmr-sweep.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  HF_HUB_DISABLE_XET: "1"
-  HF_HUB_DOWNLOAD_TIMEOUT: "900"
-  HF_HUB_DISABLE_TELEMETRY: "1"
-  OMP_NUM_THREADS: "4"
-  MKL_NUM_THREADS: "4"
+concurrency:
+  group: gmr-sweep-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  analyze:
-    name: ${{ matrix.key }}
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - key: qwen3-06b
-            model: Qwen/Qwen3-0.6B
-            stage: posttrained
-            family: qwen3
-          - key: qwen25-05b
-            model: Qwen/Qwen2.5-0.5B
-            stage: base
-            family: qwen2.5
-          - key: smollm2-360m
-            model: HuggingFaceTB/SmolLM2-360M
-            stage: base
-            family: smollm2
-          - key: pythia-410m
-            model: EleutherAI/pythia-410m
-            stage: base
-            family: pythia
-          - key: pythia-1b
-            model: EleutherAI/pythia-1b
-            stage: base
-            family: pythia
-          - key: qwen3-17b-base
-            model: Qwen/Qwen3-1.7B-Base
-            stage: base
-            family: qwen3
-          - key: qwen25-3b
-            model: Qwen/Qwen2.5-3B
-            stage: base
-            family: qwen2.5
-          - key: smollm3-3b-base
-            model: HuggingFaceTB/SmolLM3-3B-Base
-            stage: base
-            family: smollm3
-
     steps:
       - uses: actions/checkout@v4
         with:
           ref: agent/gmr-pilot
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+          python research/gmr/gmr_pilot.py --self-test
 
-      - name: Install CPU dependencies
+  gmr:
+    needs: validate
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - {model: "Qwen/Qwen3-0.6B-Base", slug: "qwen3-0.6b-base"}
+          - {model: "Qwen/Qwen3-0.6B", slug: "qwen3-0.6b-post"}
+          - {model: "Qwen/Qwen2.5-0.5B", slug: "qwen2.5-0.5b"}
+          - {model: "Qwen/Qwen2.5-1.5B", slug: "qwen2.5-1.5b"}
+          - {model: "Qwen/Qwen2.5-3B", slug: "qwen2.5-3b"}
+          - {model: "Qwen/Qwen2.5-7B", slug: "qwen2.5-7b"}
+          - {model: "Qwen/Qwen1.5-0.5B", slug: "qwen1.5-0.5b"}
+          - {model: "Qwen/Qwen1.5-1.8B", slug: "qwen1.5-1.8b"}
+          - {model: "HuggingFaceTB/SmolLM2-360M", slug: "smollm2-360m"}
+          - {model: "HuggingFaceTB/SmolLM2-1.7B", slug: "smollm2-1.7b"}
+          - {model: "TinyLlama/TinyLlama-1.1B-intermediate-step-1431k-3T", slug: "tinyllama-1.1b"}
+          - {model: "EleutherAI/pythia-410m", slug: "pythia-410m"}
+          - {model: "EleutherAI/pythia-1b", slug: "pythia-1b"}
+          - {model: "allenai/OLMo-1B-hf", slug: "olmo-1b"}
+          - {model: "mistralai/Mistral-7B-v0.1", slug: "mistral-7b"}
+          - {model: "allenai/OLMo-2-0425-1B", slug: "olmo2-1b"}
+          - {model: "ibm-granite/granite-3.3-2b-base", slug: "granite3.3-2b"}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "900"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numerical dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           python -m pip install numpy safetensors huggingface_hub
-
-      - name: Check implementation
-        run: python research/gmr/gmr_pilot.py --self-test
-
-      - name: Run checkpoint-only GMR
+      - name: Run common GMR protocol
         run: |
-          python research/gmr/gmr_pilot.py \
+          python research/gmr/gmr_sweep.py \
             --model-id "${{ matrix.model }}" \
-            --num-windows 5 \
-            --sketch-dim 3 \
-            --probe-seeds 2 \
-            --null-samples 8 \
-            --givens-sweeps 12 \
+            --output-dir "artifacts/${{ matrix.slug }}" \
             --cache-dir "${{ runner.temp }}/hf-cache" \
-            --output-dir "artifacts/${{ matrix.key }}"
-
-      - name: Add cohort metadata
+            --num-windows 3 \
+            --sketch-dim 2 \
+            --probe-seeds 2 \
+            --null-samples 4 \
+            --givens-sweeps 10
+      - name: Show model summary
         if: always()
-        run: |
-          mkdir -p "artifacts/${{ matrix.key }}"
-          cat > "artifacts/${{ matrix.key }}/cohort.json" <<'JSON'
-          {
-            "key": "${{ matrix.key }}",
-            "model_id": "${{ matrix.model }}",
-            "stage": "${{ matrix.stage }}",
-            "family": "${{ matrix.family }}"
-          }
-          JSON
-
-      - name: Upload model result
+        run: cat "artifacts/${{ matrix.slug }}/metrics.csv" || true
+      - name: Upload model artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-${{ matrix.key }}
-          path: artifacts/${{ matrix.key }}
+          name: gmr-${{ matrix.slug }}
+          path: artifacts/${{ matrix.slug }}
           if-no-files-found: warn
           retention-days: 30
 
   aggregate:
-    name: aggregate available results
     if: always()
-    needs: analyze
+    needs: gmr
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "600"
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pandas scipy huggingface_hub
+      - name: Download all successful model artifacts
+        uses: actions/download-artifact@v4
         with:
           pattern: gmr-*
-          path: downloaded
-
-      - name: Build combined table and inventory
+          path: all-results
+      - name: Collect protocol-consistent OLLv2 benchmarks
         run: |
-          python - <<'PY'
-          import csv, json
-          from pathlib import Path
-          root=Path('downloaded')
-          metric_files=sorted(root.rglob('metrics.csv'))
-          rows=[]; fields=[]; inventory=[]
-          for file in metric_files:
-              cohort_file=file.parent/'cohort.json'
-              cohort=json.loads(cohort_file.read_text()) if cohort_file.exists() else {}
-              with file.open(newline='') as handle:
-                  for row in csv.DictReader(handle):
-                      row={**cohort,**row}
-                      row['artifact_path']=str(file.parent)
-                      rows.append(row)
-                      for key in row:
-                          if key not in fields: fields.append(key)
-              summary_file=file.parent/'summary.json'
-              inventory.append({
-                  **cohort,
-                  'metrics_rows': sum(1 for _ in csv.DictReader(file.open())),
-                  'summary_present': summary_file.exists(),
-                  'path': str(file.parent),
-              })
-          out=Path('combined'); out.mkdir()
-          if rows:
-              with (out/'gmr_metrics_all.csv').open('w',newline='') as handle:
-                  writer=csv.DictWriter(handle,fieldnames=fields)
-                  writer.writeheader(); writer.writerows(rows)
-          (out/'inventory.json').write_text(json.dumps(inventory,indent=2))
-          (out/'README.txt').write_text(
-              'Structural GMR sweep. Metrics are not capability claims. '
-              'Compare only after controlling model stage, size, architecture, path count, and null calibration.\n'
-          )
-          print(json.dumps(inventory,indent=2))
-          PY
-
-      - name: Upload combined result
+          python research/gmr/collect_ollv2_benchmarks.py \
+            --models-json research/gmr/models_sweep_v1.json \
+            --output combined/ollv2_benchmarks.csv \
+            --cache-dir "${{ runner.temp }}/benchmark-cache"
+      - name: Aggregate GMR and benchmark results
+        run: |
+          python research/gmr/aggregate_sweep.py \
+            --results-root all-results \
+            --models-json research/gmr/models_sweep_v1.json \
+            --benchmarks-csv combined/ollv2_benchmarks.csv \
+            --output-dir combined
+      - name: Print aggregate summary
+        if: always()
+        run: |
+          cat combined/analysis_summary.json || true
+          echo "--- joined rows ---"
+          cat combined/gmr_benchmarks_joined.csv || true
+      - name: Upload combined analysis
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-sweep-combined-${{ github.run_id }}
+          name: gmr-cross-model-combined
           path: combined
+          if-no-files-found: warn
           retention-days: 30
