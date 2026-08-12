@@ -1,0 +1,70 @@
+name: GMR Falcon base exact revision fix
+
+on:
+  push:
+    branches: [agent/gmr-pilot]
+    paths:
+      - ".github/workflows/gmr-falcon-base-exact.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1200"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+      - run: python research/gmr/gmr_pilot.py --self-test
+      - name: Materialize all indexed shards explicitly
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          repo='tiiuae/Falcon3-1B-Base'
+          rev='cc56a5a7c3923821312ad14f52c5a7c3fa835cbc'
+          root=Path('falcon-model'); root.mkdir()
+          for name in ['config.json','model.safetensors.index.json']:
+              hf_hub_download(repo_id=repo,filename=name,revision=rev,local_dir=root)
+          index=json.loads((root/'model.safetensors.index.json').read_text())
+          for name in sorted(set(index['weight_map'].values())):
+              print('downloading',name,flush=True)
+              hf_hub_download(repo_id=repo,filename=name,revision=rev,local_dir=root)
+          print(sorted(p.name for p in root.glob('*')))
+          PY
+      - run: |
+          python research/gmr/gmr_pilot.py \
+            --model-id tiiuae/Falcon3-1B-Base \
+            --revision cc56a5a7c3923821312ad14f52c5a7c3fa835cbc \
+            --local-model-dir falcon-model \
+            --num-windows 7 \
+            --sketch-dim 3 \
+            --probe-seeds 3 \
+            --null-samples 8 \
+            --givens-sweeps 12 \
+            --output-dir artifacts/falcon3-1b-base
+      - run: |
+          printf '{"model_id":"tiiuae/Falcon3-1B-Base","revision":"cc56a5a7c3923821312ad14f52c5a7c3fa835cbc"}\n' > artifacts/falcon3-1b-base/benchmark_revision.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gmr-benchmark-falcon3-1b-base-fixed-${{ github.run_id }}
+          path: artifacts/falcon3-1b-base
+          if-no-files-found: warn
+          retention-days: 30
