@@ -3,7 +3,7 @@ name: GMR fixed-head robustness sweep
 on:
   push:
     branches:
-      - agent/gmr-pilot
+      - agent/gmr-fixed8
     paths:
       - "research/gmr/gmr_pilot.py"
       - "research/gmr/gmr_fixed_head.py"
@@ -80,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: agent/gmr-pilot
+          ref: agent/gmr-fixed8
 
       - uses: actions/setup-python@v5
         with:
@@ -128,7 +128,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-fixed8-${{ matrix.key }}
+          name: gmr-fixed8-${{ matrix.key }}-${{ github.run_id }}
           path: artifacts/${{ matrix.key }}
           if-no-files-found: warn
           retention-days: 30
@@ -141,7 +141,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: gmr-fixed8-*
+          pattern: gmr-fixed8-*-${{ github.run_id }}
           path: downloaded
 
       - name: Build combined table and inventory
