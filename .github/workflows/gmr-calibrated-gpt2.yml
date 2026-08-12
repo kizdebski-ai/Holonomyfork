@@ -1,0 +1,52 @@
+name: GMR v0.3 calibrated GPT-2
+
+on:
+  push:
+    branches:
+      - agent/gmr-qwen-pilot
+    paths:
+      - "research/gmr/gmr_calibrated_gpt2.py"
+      - ".github/workflows/gmr-calibrated-gpt2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HOME: /tmp/hf-cal-gpt2
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  gpt2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy
+      - run: python research/gmr/gmr_pilot.py --self-test
+      - name: Run calibrated GPT-2 survey
+        run: |
+          python research/gmr/gmr_calibrated_gpt2.py \
+            --model-id openai-community/gpt2 \
+            --output gmr-calibrated/gpt2-124m \
+            --cache "$HF_HOME" \
+            --num-windows 5 \
+            --probe-dim 8 \
+            --probe-seeds 2 \
+            --reference-nulls 8 \
+            --calibration-nulls 8 \
+            --reflections 12
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-calibrated-gpt2-124m
+          path: gmr-calibrated/gpt2-124m
+          if-no-files-found: warn
+          retention-days: 7
