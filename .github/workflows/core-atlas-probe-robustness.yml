@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "research/core_atlas/probe_robustness.py.gz.b64"
+      - "research/core_atlas/probe_robustness.py"
       - ".github/workflows/core-atlas-probe-robustness.yml"
   workflow_dispatch:
 
@@ -36,10 +36,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Materialize sources
+      - name: Materialize and validate sources
         run: |
           base64 -d research/core_atlas/core_atlas.py.gz.b64 | gzip -d > research/core_atlas/core_atlas.py
-          base64 -d research/core_atlas/probe_robustness.py.gz.b64 | gzip -d > research/core_atlas/probe_robustness.py
           python -m py_compile research/core_atlas/core_atlas.py research/core_atlas/probe_robustness.py
       - name: Install CPU numerical stack
         run: |
