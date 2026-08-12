@@ -1,0 +1,51 @@
+name: GMR v0.3 calibrated Qwen3 4B
+
+on:
+  push:
+    branches:
+      - agent/gmr-qwen-pilot
+    paths:
+      - ".github/workflows/gmr-calibrated-qwen4b.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HOME: /tmp/hf-cal-qwen4b
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  qwen4b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy
+      - run: python research/gmr/gmr_pilot.py --self-test
+      - name: Run calibrated Qwen3-4B survey
+        run: |
+          python research/gmr/gmr_calibrated.py \
+            --model-id Qwen/Qwen3-4B \
+            --output gmr-calibrated/qwen3-4b \
+            --cache "$HF_HOME" \
+            --num-windows 3 \
+            --probe-dim 6 \
+            --probe-seeds 2 \
+            --reference-nulls 6 \
+            --calibration-nulls 6 \
+            --reflections 10
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-calibrated-qwen3-4b
+          path: gmr-calibrated/qwen3-4b
+          if-no-files-found: warn
+          retention-days: 7
