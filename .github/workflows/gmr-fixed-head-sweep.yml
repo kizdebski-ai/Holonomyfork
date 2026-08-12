@@ -1,0 +1,185 @@
+name: GMR fixed-head robustness sweep
+
+on:
+  push:
+    branches:
+      - agent/gmr-pilot
+    paths:
+      - "research/gmr/gmr_pilot.py"
+      - "research/gmr/gmr_fixed_head.py"
+      - ".github/workflows/gmr-fixed-head-sweep.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HUB_DOWNLOAD_TIMEOUT: "1200"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  GMR_HEAD_BUDGET: "8"
+
+jobs:
+  analyze:
+    name: ${{ matrix.key }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - key: qwen3-06b
+            model: Qwen/Qwen3-0.6B
+            stage: posttrained
+            family: qwen3
+            parameters_b: "0.6"
+          - key: qwen25-05b
+            model: Qwen/Qwen2.5-0.5B
+            stage: base
+            family: qwen2.5
+            parameters_b: "0.5"
+          - key: smollm2-360m
+            model: HuggingFaceTB/SmolLM2-360M
+            stage: base
+            family: smollm2
+            parameters_b: "0.36"
+          - key: pythia-410m
+            model: EleutherAI/pythia-410m
+            stage: base
+            family: pythia
+            parameters_b: "0.41"
+          - key: pythia-1b
+            model: EleutherAI/pythia-1b
+            stage: base
+            family: pythia
+            parameters_b: "1.0"
+          - key: qwen3-17b-base
+            model: Qwen/Qwen3-1.7B-Base
+            stage: base
+            family: qwen3
+            parameters_b: "1.7"
+          - key: qwen25-3b
+            model: Qwen/Qwen2.5-3B
+            stage: base
+            family: qwen2.5
+            parameters_b: "3.0"
+          - key: smollm3-3b-base
+            model: HuggingFaceTB/SmolLM3-3B-Base
+            stage: base
+            family: smollm3
+            parameters_b: "3.0"
+          - key: qwen3-4b-base
+            model: Qwen/Qwen3-4B-Base
+            stage: base
+            family: qwen3
+            parameters_b: "4.0"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+
+      - name: Validate fixed-head wrapper
+        run: python research/gmr/gmr_fixed_head.py --self-test
+
+      - name: Run fixed-head checkpoint-only GMR
+        run: |
+          python research/gmr/gmr_fixed_head.py \
+            --model-id "${{ matrix.model }}" \
+            --num-windows 5 \
+            --sketch-dim 4 \
+            --probe-seeds 3 \
+            --null-samples 12 \
+            --givens-sweeps 16 \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            --output-dir "artifacts/${{ matrix.key }}"
+
+      - name: Add cohort metadata
+        if: always()
+        run: |
+          mkdir -p "artifacts/${{ matrix.key }}"
+          cat > "artifacts/${{ matrix.key }}/cohort.json" <<'JSON'
+          {
+            "key": "${{ matrix.key }}",
+            "model_id": "${{ matrix.model }}",
+            "stage": "${{ matrix.stage }}",
+            "family": "${{ matrix.family }}",
+            "parameters_b": ${{ matrix.parameters_b }},
+            "head_budget": 8,
+            "path_count_target": 81,
+            "comparison_role": "fixed-head robustness"
+          }
+          JSON
+
+      - name: Upload model result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-fixed8-${{ matrix.key }}
+          path: artifacts/${{ matrix.key }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    name: aggregate fixed-head results
+    if: always()
+    needs: analyze
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gmr-fixed8-*
+          path: downloaded
+
+      - name: Build combined table and inventory
+        run: |
+          python - <<'PY'
+          import csv, json
+          from pathlib import Path
+          root=Path('downloaded')
+          rows=[]; fields=[]; inventory=[]
+          for file in sorted(root.rglob('metrics.csv')):
+              cohort_file=file.parent/'cohort.json'
+              cohort=json.loads(cohort_file.read_text()) if cohort_file.exists() else {}
+              with file.open(newline='') as handle:
+                  local=list(csv.DictReader(handle))
+              for row in local:
+                  row={**cohort,**row}
+                  row['artifact_path']=str(file.parent)
+                  rows.append(row)
+                  for key in row:
+                      if key not in fields: fields.append(key)
+              inventory.append({**cohort,'metrics_rows':len(local),'path':str(file.parent)})
+          out=Path('combined'); out.mkdir()
+          if rows:
+              with (out/'gmr_fixed8_metrics_all.csv').open('w',newline='') as handle:
+                  writer=csv.DictWriter(handle,fieldnames=fields)
+                  writer.writeheader(); writer.writerows(rows)
+          (out/'inventory.json').write_text(json.dumps(inventory,indent=2))
+          (out/'README.txt').write_text(
+              'All models use eight deterministic, evenly spaced effective query-head OV operators, '
+              '81 typed residual/head paths per adjacent-layer window, three random probes, and twelve '
+              'architecture-aware orbit-null samples. Structural measurements are not capability claims.\n'
+          )
+          print(json.dumps(inventory,indent=2))
+          PY
+
+      - name: Upload combined result
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-fixed8-combined-${{ github.run_id }}
+          path: combined
+          retention-days: 30
