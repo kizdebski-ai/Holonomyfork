@@ -1,0 +1,58 @@
+{
+  "phase_1_pilot": [
+    {
+      "model": "Qwen/Qwen2.5-0.5B",
+      "revision": "main",
+      "role": "modern compact GQA base model",
+      "weights_gb_approx": 0.99,
+      "benchmark_sources": [
+        "Hugging Face model card: MMLU-Pro 14.92"
+      ]
+    }
+  ],
+  "phase_2_cross_architecture": [
+    {
+      "model": "EleutherAI/pythia-410m",
+      "revision": "main",
+      "role": "historical GPT-NeoX MHA baseline",
+      "weights_gb_approx": 0.82
+    },
+    {
+      "model": "facebook/opt-350m",
+      "revision": "main",
+      "role": "historical OPT architecture baseline",
+      "weights_gb_approx": 0.66
+    },
+    {
+      "model": "allenai/OLMo-2-0425-1B",
+      "revision": "main",
+      "role": "modern fully open MHA base model",
+      "weights_gb_approx": 5.94
+    },
+    {
+      "model": "HuggingFaceTB/SmolLM2-1.7B",
+      "revision": "main",
+      "role": "modern compact Llama-style family",
+      "weights_gb_approx": 3.4
+    }
+  ],
+  "phase_3_scale_and_post_training": [
+    {
+      "model": "Qwen/Qwen2.5-1.5B",
+      "revision": "main"
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B-Instruct",
+      "revision": "main"
+    },
+    {
+      "model": "allenai/OLMo-2-0425-1B-SFT",
+      "revision": "main"
+    },
+    {
+      "model": "allenai/OLMo-2-0425-1B-DPO",
+      "revision": "main"
+    }
+  ],
+  "note": "Models above 2B are intentionally deferred until the pilot establishes stable metrics and a runner with sufficient disk/RAM. This is a resource boundary, not a mathematical restriction."
+}
