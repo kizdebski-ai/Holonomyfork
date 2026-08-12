@@ -25,6 +25,7 @@ jobs:
       HF_HUB_DISABLE_TELEMETRY: "1"
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
+      PYTHONPATH: "."
     steps:
       - uses: actions/checkout@v4
         with:
