@@ -1,0 +1,264 @@
+name: GMR cross-model cohort
+
+on:
+  push:
+    branches:
+      - agent/gmr-pilot
+    paths:
+      - ".github/workflows/gmr-cohort.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmr-cohort-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  model-cohort:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - slug: qwen3-06b
+            model: Qwen/Qwen3-0.6B
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: qwen3-06b-base
+            model: Qwen/Qwen3-0.6B-Base
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: qwen25-05b-instruct
+            model: Qwen/Qwen2.5-0.5B-Instruct
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: smollm2-360m-instruct
+            model: HuggingFaceTB/SmolLM2-360M-Instruct
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: pythia-410m
+            model: EleutherAI/pythia-410m
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: tinyllama-11b-chat
+            model: TinyLlama/TinyLlama-1.1B-Chat-v1.0
+            sketch: 3
+            probes: 2
+            nulls: 8
+            windows: 3
+          - slug: qwen25-15b-instruct
+            model: Qwen/Qwen2.5-1.5B-Instruct
+            sketch: 6
+            probes: 3
+            nulls: 10
+            windows: 3
+          - slug: smollm2-17b-instruct
+            model: HuggingFaceTB/SmolLM2-1.7B-Instruct
+            sketch: 3
+            probes: 2
+            nulls: 8
+            windows: 3
+          - slug: qwen3-4b
+            model: Qwen/Qwen3-4B
+            sketch: 3
+            probes: 2
+            nulls: 8
+            windows: 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "900"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+
+      - name: Synthetic correctness test
+        run: python research/gmr/gmr_pilot.py --self-test
+
+      - name: Run model GMR
+        run: |
+          python research/gmr/gmr_pilot.py \
+            --model-id "${{ matrix.model }}" \
+            --num-windows "${{ matrix.windows }}" \
+            --sketch-dim "${{ matrix.sketch }}" \
+            --probe-seeds "${{ matrix.probes }}" \
+            --null-samples "${{ matrix.nulls }}" \
+            --givens-sweeps 10 \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            --output-dir "artifacts/${{ matrix.slug }}"
+
+      - name: Show compact result
+        if: always()
+        run: |
+          cat "artifacts/${{ matrix.slug }}/metrics.csv" || true
+          du -sh "artifacts/${{ matrix.slug }}" || true
+
+      - name: Upload model result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  qwen-null-convergence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "900"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+      - name: Compare null mixing depths
+        run: |
+          for sweeps in 5 10 20; do
+            python research/gmr/gmr_pilot.py \
+              --model-id Qwen/Qwen3-0.6B \
+              --windows 13 \
+              --sketch-dim 8 \
+              --probe-seeds 3 \
+              --null-samples 12 \
+              --givens-sweeps "$sweeps" \
+              --cache-dir "${{ runner.temp }}/hf-cache" \
+              --output-dir "artifacts/null-sweeps-$sweeps"
+          done
+      - name: Upload convergence result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-null-convergence-${{ github.run_id }}
+          path: artifacts
+          if-no-files-found: warn
+          retention-days: 30
+
+  leaderboard-subset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "600"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install benchmark dependencies
+        run: python -m pip install pandas pyarrow huggingface_hub
+      - name: Download official Open LLM Leaderboard table
+        run: |
+          mkdir -p benchmark-artifact
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import pandas as pd
+          from huggingface_hub import hf_hub_download
+
+          models = [
+              "Qwen/Qwen3-0.6B",
+              "Qwen/Qwen3-0.6B-Base",
+              "Qwen/Qwen2.5-0.5B-Instruct",
+              "HuggingFaceTB/SmolLM2-360M-Instruct",
+              "EleutherAI/pythia-410m",
+              "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+              "Qwen/Qwen2.5-1.5B-Instruct",
+              "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+              "Qwen/Qwen3-4B",
+          ]
+          path = hf_hub_download(
+              repo_id="open-llm-leaderboard/contents",
+              repo_type="dataset",
+              revision="refs/convert/parquet",
+              filename="default/train/0000.parquet",
+          )
+          frame = pd.read_parquet(path)
+          subset = frame[frame["fullname"].isin(models)].copy()
+          preferred = []
+          for model in models:
+              rows = subset[subset["fullname"] == model].copy()
+              if rows.empty:
+                  continue
+              if "Precision" in rows:
+                  rank = rows["Precision"].astype(str).str.lower().map(
+                      {"bfloat16": 0, "float16": 1, "float32": 2}
+                  ).fillna(9)
+                  rows = rows.assign(_precision_rank=rank)
+              else:
+                  rows = rows.assign(_precision_rank=9)
+              if "Submission Date" in rows:
+                  rows = rows.sort_values(
+                      ["_precision_rank", "Submission Date"],
+                      ascending=[True, False],
+                  )
+              else:
+                  rows = rows.sort_values("_precision_rank")
+              preferred.append(rows.iloc[[0]].drop(columns=["_precision_rank"]))
+          selected = pd.concat(preferred, ignore_index=True) if preferred else pd.DataFrame()
+          columns = [
+              "fullname", "Architecture", "Type", "Precision", "#Params (B)",
+              "Average ⬆️", "IFEval", "BBH", "MATH Lvl 5", "GPQA", "MUSR",
+              "MMLU-PRO", "Submission Date", "Model sha",
+          ]
+          columns = [column for column in columns if column in selected.columns]
+          selected = selected[columns] if not selected.empty else selected
+          selected.to_csv("benchmark-artifact/leaderboard_selected.csv", index=False)
+          subset.to_csv("benchmark-artifact/leaderboard_all_matches.csv", index=False)
+          found = set(subset["fullname"].tolist())
+          metadata = {
+              "requested_models": models,
+              "found_models": sorted(found),
+              "missing_models": [model for model in models if model not in found],
+              "source_repo": "open-llm-leaderboard/contents",
+              "source_revision": "refs/convert/parquet",
+              "row_count_source": int(len(frame)),
+          }
+          Path("benchmark-artifact/metadata.json").write_text(json.dumps(metadata, indent=2))
+          print(selected.to_string(index=False) if not selected.empty else "No exact matches")
+          print(json.dumps(metadata, indent=2))
+          PY
+      - name: Upload leaderboard subset
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-leaderboard-subset-${{ github.run_id }}
+          path: benchmark-artifact
+          retention-days: 30
