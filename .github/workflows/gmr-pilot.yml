@@ -1,9 +1,15 @@
-name: GMR pilot Qwen3 0.6B
+name: GMR pilot Qwen3 0.6B corrected
 
 on:
   push:
     branches:
       - agent/gmr-pilot
+    paths:
+      - "research/gmr/gmr_pilot.py"
+      - ".github/workflows/gmr-pilot.yml"
+  pull_request:
+    branches:
+      - main
     paths:
       - "research/gmr/gmr_pilot.py"
       - ".github/workflows/gmr-pilot.yml"
@@ -19,7 +25,7 @@ concurrency:
 jobs:
   qwen3-06b:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 330
     env:
       HF_HUB_DISABLE_XET: "1"
       HF_HUB_DOWNLOAD_TIMEOUT: "600"
@@ -54,29 +60,29 @@ jobs:
       - name: Run synthetic correctness tests
         run: python research/gmr/gmr_pilot.py --self-test
 
-      - name: Run first real-weight GMR pilot
+      - name: Run corrected real-weight GMR pilot
         run: |
           python research/gmr/gmr_pilot.py \
             --model-id Qwen/Qwen3-0.6B \
-            --windows 13 \
-            --sketch-dim 2 \
-            --probe-seeds 2 \
-            --null-samples 6 \
-            --givens-sweeps 10 \
+            --num-windows 5 \
+            --sketch-dim 3 \
+            --probe-seeds 3 \
+            --null-samples 8 \
+            --givens-sweeps 12 \
             --cache-dir "${{ runner.temp }}/hf-cache" \
-            --output-dir artifacts/qwen3-0.6b
+            --output-dir artifacts/qwen3-0.6b-corrected
 
       - name: Show result summary
         if: always()
         run: |
           find artifacts -maxdepth 3 -type f -printf '%p %k KB\n' | sort || true
-          cat artifacts/qwen3-0.6b/metrics.csv || true
+          cat artifacts/qwen3-0.6b-corrected/metrics.csv || true
 
       - name: Upload GMR results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-qwen3-0.6b-${{ github.run_id }}
-          path: artifacts/qwen3-0.6b
+          name: gmr-qwen3-0.6b-corrected-${{ github.run_id }}
+          path: artifacts/qwen3-0.6b-corrected
           if-no-files-found: warn
           retention-days: 30
