@@ -1,0 +1,71 @@
+name: GMR robustness panel
+
+on:
+  push:
+    branches: [agent/gmr-pilot]
+    paths:
+      - ".github/workflows/gmr-robustness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  robust:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - slug: pythia-160m
+            model: EleutherAI/pythia-160m
+            revision: 50f5173d932e8e61f858120bcb800b97af589f46
+          - slug: qwen25-05b-base
+            model: Qwen/Qwen2.5-0.5B
+            revision: 2630d3d2321bc1f1878f702166d1b2af019a7310
+          - slug: qwen25-3b-base
+            model: Qwen/Qwen2.5-3B
+            revision: e4aa5ac50aa507415cda96cc99eb77ad0a3d2d34
+          - slug: qwen25-3b-instruct
+            model: Qwen/Qwen2.5-3B-Instruct
+            revision: 82f42baa094a9600e39ccd80d34058aeeb3abbc1
+          - slug: falcon3-1b-base
+            model: tiiuae/Falcon3-1B-Base
+            revision: cc56a5a7c3923821312ad14f52c5a7c3fa835cbc
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1200"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+      - run: python research/gmr/gmr_pilot.py --self-test
+      - run: |
+          python research/gmr/gmr_pilot.py \
+            --model-id "${{ matrix.model }}" \
+            --revision "${{ matrix.revision }}" \
+            --num-windows 5 \
+            --sketch-dim 8 \
+            --probe-seeds 3 \
+            --null-samples 12 \
+            --givens-sweeps 16 \
+            --cache-dir "$RUNNER_TEMP/hf-cache" \
+            --output-dir "artifacts/${{ matrix.slug }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gmr-robust-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
