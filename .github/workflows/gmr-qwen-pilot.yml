@@ -1,0 +1,62 @@
+name: GMR Qwen pilot
+
+on:
+  push:
+    branches:
+      - agent/gmr-qwen-pilot
+    paths:
+      - "research/gmr/gmr_pilot.py"
+      - ".github/workflows/gmr-qwen-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HOME: ${{ runner.temp }}/hf
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  qwen3-06b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out experimental branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy
+
+      - name: Run mathematical self-test
+        run: python research/gmr/gmr_pilot.py --self-test
+
+      - name: Run GMR-v0.2 on Qwen3-0.6B
+        run: |
+          python research/gmr/gmr_pilot.py \
+            --model-id Qwen/Qwen3-0.6B \
+            --output gmr-results/qwen3-0.6b \
+            --cache "$HF_HOME" \
+            --num-windows 5 \
+            --probe-dim 2 \
+            --probe-seeds 2 \
+            --null-samples 4 \
+            --reflections 4
+
+      - name: Upload GMR result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-qwen3-0.6b
+          path: gmr-results/qwen3-0.6b
+          if-no-files-found: warn
+          retention-days: 7
