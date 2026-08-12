@@ -3,16 +3,13 @@ name: GMR cross-model sweep v1
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "research/gmr/**"
-      - ".github/workflows/gmr-sweep.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: gmr-sweep-${{ github.ref }}
+  group: gmr-sweep-v1-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: agent/gmr-pilot
+          ref: agent/gmr-sweep-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -66,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: agent/gmr-pilot
+          ref: agent/gmr-sweep-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -109,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: agent/gmr-pilot
+          ref: agent/gmr-sweep-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
