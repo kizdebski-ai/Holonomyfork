@@ -2,12 +2,8 @@ name: GMR pilot
 
 on:
   push:
-    branches: [agent/gmr-pilot]
-    paths:
-      - "research/gmr/**"
-      - ".github/workflows/gmr-pilot.yml"
-  pull_request:
-    branches: [main]
+    branches:
+      - agent/gmr-pilot
     paths:
       - "research/gmr/**"
       - ".github/workflows/gmr-pilot.yml"
@@ -16,45 +12,68 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: gmr-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   qwen3-06b:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 330
     env:
-      HF_HUB_DISABLE_PROGRESS_BARS: "1"
-      HF_HUB_DOWNLOAD_TIMEOUT: "120"
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "600"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install minimal dependencies
+          cache: pip
+
+      - name: Install numerical dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
-          python -m pip install numpy safetensors "huggingface_hub[hf_xet]"
-      - name: Mathematical and implementation self-test
-        run: python research/gmr/gmr_pilot.py --self-test
-      - name: Run GMR on Qwen3-0.6B
+          python -m pip install numpy safetensors huggingface_hub
+
+      - name: Environment diagnostics
         run: |
-          python research/gmr/gmr_pilot.py \
+          free -h
+          df -h
+          python - <<'PY'
+          import os, torch
+          print("torch", torch.__version__)
+          print("cpus", os.cpu_count())
+          PY
+
+      - name: Synthetic correctness test
+        run: python research/gmr/gmr_qwen_pilot.py --self-test
+
+      - name: Run first real-weight GMR pilot
+        run: |
+          python research/gmr/gmr_qwen_pilot.py \
             --model-id Qwen/Qwen3-0.6B \
-            --out gmr-output/Qwen3-0.6B \
-            --cache "$RUNNER_TEMP/hf-cache" \
-            --windows 3 \
+            --out artifacts/qwen3-0.6b \
+            --cache "${{ runner.temp }}/hf-cache" \
             --probe-dim 2 \
             --probe-seeds 2 \
             --null-samples 4 \
-            --reflections 8
+            --mixing-rounds 2
+
       - name: Show result summary
         if: always()
         run: |
-          find gmr-output -maxdepth 3 -type f -printf '%p %k KB\n' | sort || true
-          cat gmr-output/Qwen3-0.6B/metrics.csv || true
-      - uses: actions/upload-artifact@v4
+          find artifacts -maxdepth 3 -type f -printf '%p %k KB\n' | sort || true
+          cat artifacts/qwen3-0.6b/metrics.csv || true
+
+      - name: Upload GMR results
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: gmr-qwen3-06b
-          path: gmr-output/
+          name: gmr-qwen3-0.6b-${{ github.run_id }}
+          path: artifacts/qwen3-0.6b
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
