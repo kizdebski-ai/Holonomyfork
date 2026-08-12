@@ -1,4 +1,4 @@
-name: GMR Qwen robustness pilot
+name: GMR cross-model structural survey
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
     paths:
       - "research/gmr/gmr_pilot.py"
       - "research/gmr/gmr_robust.py"
+      - "research/gmr/gmr_cross_model.py"
       - ".github/workflows/gmr-qwen-pilot.yml"
   workflow_dispatch:
 
@@ -15,14 +16,47 @@ permissions:
 
 env:
   HF_HUB_DISABLE_XET: "1"
-  HF_HOME: /tmp/hf
   OMP_NUM_THREADS: "4"
   MKL_NUM_THREADS: "4"
 
 jobs:
-  qwen3-06b-robust:
+  survey:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - slug: qwen3-06b
+            model: Qwen/Qwen3-0.6B
+          - slug: qwen3-06b-base
+            model: Qwen/Qwen3-0.6B-Base
+          - slug: qwen3-17b
+            model: Qwen/Qwen3-1.7B
+          - slug: qwen25-05b-instruct
+            model: Qwen/Qwen2.5-0.5B-Instruct
+          - slug: smollm2-360m-instruct
+            model: HuggingFaceTB/SmolLM2-360M-Instruct
+          - slug: smollm2-17b-instruct
+            model: HuggingFaceTB/SmolLM2-1.7B-Instruct
+          - slug: granite4-1b
+            model: ibm-granite/granite-4.0-1b
+          - slug: tinyllama-11b-chat
+            model: TinyLlama/TinyLlama-1.1B-Chat-v1.0
+          - slug: opt-125m
+            model: facebook/opt-125m
+          - slug: opt-350m
+            model: facebook/opt-350m
+          - slug: gpt-neo-125m
+            model: EleutherAI/gpt-neo-125m
+          - slug: pythia-160m
+            model: EleutherAI/pythia-160m
+          - slug: pythia-410m
+            model: EleutherAI/pythia-410m
+          - slug: gpt2-124m
+            model: openai-community/gpt2
+
     steps:
       - name: Check out experimental branch
         uses: actions/checkout@v4
@@ -41,24 +75,25 @@ jobs:
       - name: Run mathematical self-test
         run: python research/gmr/gmr_pilot.py --self-test
 
-      - name: Run robust dual-null GMR audit on Qwen3-0.6B
+      - name: Run cross-model GMR survey
+        env:
+          HF_HOME: /tmp/hf-${{ matrix.slug }}
         run: |
-          python research/gmr/gmr_robust.py \
-            --model-id Qwen/Qwen3-0.6B \
-            --output gmr-results/qwen3-0.6b-robust \
+          python research/gmr/gmr_cross_model.py \
+            --model-id "${{ matrix.model }}" \
+            --output "gmr-results/${{ matrix.slug }}" \
             --cache "$HF_HOME" \
             --num-windows 5 \
-            --probe-dim 16 \
-            --probe-seeds 3 \
-            --null-samples 12 \
-            --reflections 16 \
-            --save-vectors 64
+            --probe-dim 8 \
+            --probe-seeds 2 \
+            --null-samples 8 \
+            --reflections 12
 
-      - name: Upload robust GMR artifact
+      - name: Upload model artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-qwen3-0.6b-robust
-          path: gmr-results/qwen3-0.6b-robust
+          name: gmr-${{ matrix.slug }}
+          path: gmr-results/${{ matrix.slug }}
           if-no-files-found: warn
           retention-days: 7
