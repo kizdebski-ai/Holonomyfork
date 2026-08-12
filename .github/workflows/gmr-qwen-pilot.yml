@@ -1,4 +1,4 @@
-name: GMR Qwen pilot
+name: GMR Qwen robustness pilot
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - agent/gmr-qwen-pilot
     paths:
       - "research/gmr/gmr_pilot.py"
+      - "research/gmr/gmr_robust.py"
       - ".github/workflows/gmr-qwen-pilot.yml"
   workflow_dispatch:
 
@@ -19,7 +20,7 @@ env:
   MKL_NUM_THREADS: "4"
 
 jobs:
-  qwen3-06b:
+  qwen3-06b-robust:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -40,23 +41,24 @@ jobs:
       - name: Run mathematical self-test
         run: python research/gmr/gmr_pilot.py --self-test
 
-      - name: Run GMR-v0.2 on Qwen3-0.6B
+      - name: Run robust dual-null GMR audit on Qwen3-0.6B
         run: |
-          python research/gmr/gmr_pilot.py \
+          python research/gmr/gmr_robust.py \
             --model-id Qwen/Qwen3-0.6B \
-            --output gmr-results/qwen3-0.6b \
+            --output gmr-results/qwen3-0.6b-robust \
             --cache "$HF_HOME" \
             --num-windows 5 \
-            --probe-dim 2 \
-            --probe-seeds 2 \
-            --null-samples 4 \
-            --reflections 4
+            --probe-dim 16 \
+            --probe-seeds 3 \
+            --null-samples 12 \
+            --reflections 16 \
+            --save-vectors 64
 
-      - name: Upload GMR result artifact
+      - name: Upload robust GMR artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gmr-qwen3-0.6b
-          path: gmr-results/qwen3-0.6b
+          name: gmr-qwen3-0.6b-robust
+          path: gmr-results/qwen3-0.6b-robust
           if-no-files-found: warn
           retention-days: 7
