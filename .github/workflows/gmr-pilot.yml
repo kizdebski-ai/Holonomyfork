@@ -6,6 +6,11 @@ on:
     paths:
       - "research/gmr/**"
       - ".github/workflows/gmr-pilot.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "research/gmr/**"
+      - ".github/workflows/gmr-pilot.yml"
   workflow_dispatch:
 
 permissions:
