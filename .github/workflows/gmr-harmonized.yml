@@ -1,0 +1,86 @@
+name: GMR harmonized cross-model cohort
+
+on:
+  push:
+    branches:
+      - agent/gmr-pilot
+    paths:
+      - ".github/workflows/gmr-harmonized.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmr-harmonized-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  harmonized:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - slug: qwen3-06b
+            model: Qwen/Qwen3-0.6B
+          - slug: qwen3-06b-base
+            model: Qwen/Qwen3-0.6B-Base
+          - slug: qwen3-4b
+            model: Qwen/Qwen3-4B
+          - slug: qwen25-05b-instruct
+            model: Qwen/Qwen2.5-0.5B-Instruct
+          - slug: qwen25-15b-instruct
+            model: Qwen/Qwen2.5-1.5B-Instruct
+          - slug: smollm2-360m-instruct
+            model: HuggingFaceTB/SmolLM2-360M-Instruct
+          - slug: smollm2-17b-instruct
+            model: HuggingFaceTB/SmolLM2-1.7B-Instruct
+          - slug: tinyllama-11b-chat
+            model: TinyLlama/TinyLlama-1.1B-Chat-v1.0
+          - slug: pythia-410m
+            model: EleutherAI/pythia-410m
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "900"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+      - name: Synthetic correctness test
+        run: python research/gmr/gmr_pilot.py --self-test
+      - name: Run harmonized GMR
+        run: |
+          python research/gmr/gmr_pilot.py \
+            --model-id "${{ matrix.model }}" \
+            --num-windows 3 \
+            --sketch-dim 3 \
+            --probe-seeds 3 \
+            --null-samples 10 \
+            --givens-sweeps 10 \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            --output-dir "artifacts/${{ matrix.slug }}"
+      - name: Show compact result
+        if: always()
+        run: cat "artifacts/${{ matrix.slug }}/metrics.csv" || true
+      - name: Upload model result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-harmonized-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
