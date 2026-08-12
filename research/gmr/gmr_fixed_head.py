@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import math
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ SPEC = importlib.util.spec_from_file_location("gmr_core", HERE / "gmr_pilot.py")
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("Cannot load gmr_pilot.py")
 core = importlib.util.module_from_spec(SPEC)
+# Dataclass decoration consults sys.modules while the module is executing.
+sys.modules[SPEC.name] = core
 SPEC.loader.exec_module(core)
 
 HEAD_BUDGET = int(os.environ.get("GMR_HEAD_BUDGET", "8"))
