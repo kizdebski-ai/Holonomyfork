@@ -14,7 +14,7 @@ permissions:
 
 env:
   HF_HUB_DISABLE_XET: "1"
-  HF_HOME: ${{ runner.temp }}/hf
+  HF_HOME: /tmp/hf
   OMP_NUM_THREADS: "4"
   MKL_NUM_THREADS: "4"
 
