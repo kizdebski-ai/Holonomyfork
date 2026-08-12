@@ -6,6 +6,7 @@ on:
       - agent/gmr-pilot
     paths:
       - ".github/workflows/gmr-opt-repair.yml"
+      - "research/gmr/gmr_opt_wrapper.py"
   workflow_dispatch:
 
 permissions:
@@ -48,7 +49,7 @@ jobs:
           python -m pip install numpy safetensors huggingface_hub
       - name: Run historical control
         run: |
-          python research/gmr/gmr_pilot.py \
+          python research/gmr/gmr_opt_wrapper.py \
             --model-id "${{ matrix.model }}" \
             --revision "${{ matrix.revision }}" \
             --num-windows 7 \
