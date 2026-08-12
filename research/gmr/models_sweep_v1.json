@@ -1,0 +1,19 @@
+[
+  {"model_id":"Qwen/Qwen3-0.6B-Base","slug":"qwen3-0.6b-base","cohort":"modern_structural"},
+  {"model_id":"Qwen/Qwen3-0.6B","slug":"qwen3-0.6b-post","cohort":"modern_structural"},
+  {"model_id":"Qwen/Qwen2.5-0.5B","slug":"qwen2.5-0.5b","cohort":"benchmark_core"},
+  {"model_id":"Qwen/Qwen2.5-1.5B","slug":"qwen2.5-1.5b","cohort":"benchmark_core"},
+  {"model_id":"Qwen/Qwen2.5-3B","slug":"qwen2.5-3b","cohort":"benchmark_core"},
+  {"model_id":"Qwen/Qwen2.5-7B","slug":"qwen2.5-7b","cohort":"benchmark_core"},
+  {"model_id":"Qwen/Qwen1.5-0.5B","slug":"qwen1.5-0.5b","cohort":"benchmark_core"},
+  {"model_id":"Qwen/Qwen1.5-1.8B","slug":"qwen1.5-1.8b","cohort":"benchmark_core"},
+  {"model_id":"HuggingFaceTB/SmolLM2-360M","slug":"smollm2-360m","cohort":"benchmark_core"},
+  {"model_id":"HuggingFaceTB/SmolLM2-1.7B","slug":"smollm2-1.7b","cohort":"benchmark_core"},
+  {"model_id":"TinyLlama/TinyLlama-1.1B-intermediate-step-1431k-3T","slug":"tinyllama-1.1b","cohort":"benchmark_core"},
+  {"model_id":"EleutherAI/pythia-410m","slug":"pythia-410m","cohort":"benchmark_core"},
+  {"model_id":"EleutherAI/pythia-1b","slug":"pythia-1b","cohort":"benchmark_core"},
+  {"model_id":"allenai/OLMo-1B-hf","slug":"olmo-1b","cohort":"benchmark_core"},
+  {"model_id":"mistralai/Mistral-7B-v0.1","slug":"mistral-7b","cohort":"benchmark_core"},
+  {"model_id":"allenai/OLMo-2-0425-1B","slug":"olmo2-1b","cohort":"modern_structural"},
+  {"model_id":"ibm-granite/granite-3.3-2b-base","slug":"granite3.3-2b","cohort":"modern_structural"}
+]
