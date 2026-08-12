@@ -1,0 +1,97 @@
+name: Core Atlas Qwen3 14B Base
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "research/core_atlas/**"
+      - ".github/workflows/core-atlas-qwen3-14b.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-atlas-qwen3-14b-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1200"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/core-atlas-qwen3-14b
+
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          df -h
+          free -h
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Materialize readable research sources
+        run: |
+          base64 -d research/core_atlas/core_atlas.py.gz.b64 | gzip -d > research/core_atlas/core_atlas.py
+          base64 -d research/core_atlas/THEORY.md.gz.b64 | gzip -d > research/core_atlas/THEORY.md
+          python -m py_compile research/core_atlas/core_atlas.py
+          wc -l research/core_atlas/core_atlas.py research/core_atlas/THEORY.md
+
+      - name: Install numerical stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy scipy matplotlib pandas plotly safetensors huggingface_hub
+
+      - name: Mathematical and implementation self-test
+        run: python research/core_atlas/core_atlas.py --self-test
+
+      - name: Build full non-embedding core atlas
+        run: |
+          python research/core_atlas/core_atlas.py \
+            --model-id Qwen/Qwen3-14B-Base \
+            --output-dir artifacts/qwen3-14b-core-atlas \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            --sequence-length 4 \
+            --operator-sketch-dim 16 \
+            --mlp-sketch-dim 32 \
+            --subspace-rank 8 \
+            --atom-sample-per-layer 256 \
+            --diffusion-neighbors 24 \
+            --threads 4
+
+      - name: Add theory and source to artifact
+        if: always()
+        run: |
+          mkdir -p artifacts/qwen3-14b-core-atlas/reproducibility
+          cp research/core_atlas/core_atlas.py artifacts/qwen3-14b-core-atlas/reproducibility/ || true
+          cp research/core_atlas/THEORY.md artifacts/qwen3-14b-core-atlas/reproducibility/ || true
+          cp research/core_atlas/README.md artifacts/qwen3-14b-core-atlas/reproducibility/ || true
+
+      - name: Show atlas inventory and summary
+        if: always()
+        run: |
+          find artifacts/qwen3-14b-core-atlas -maxdepth 3 -type f -printf '%p %k KB\n' | sort || true
+          cat artifacts/qwen3-14b-core-atlas/summary.json || true
+          df -h
+          free -h
+
+      - name: Upload complete atlas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-atlas-qwen3-14b-${{ github.run_id }}
+          path: artifacts/qwen3-14b-core-atlas
+          if-no-files-found: warn
+          retention-days: 30
