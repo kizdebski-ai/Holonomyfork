@@ -1,0 +1,146 @@
+name: GMR fixed8 exact-revision panel s64
+
+on:
+  push:
+    branches: [agent/gmr-pilot]
+    paths:
+      - ".github/workflows/gmr-fixed8-s64-final.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmr-fixed8-s64-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HUB_DOWNLOAD_TIMEOUT: "1200"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  GMR_HEAD_BUDGET: "8"
+
+jobs:
+  panel:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - slug: pythia-160m
+            model: EleutherAI/pythia-160m
+            revision: 50f5173d932e8e61f858120bcb800b97af589f46
+          - slug: pythia-410m
+            model: EleutherAI/pythia-410m
+            revision: 9879c9b5f8bea9051dcb0e68dff21493d67e9d4f
+          - slug: smollm2-360m-base
+            model: HuggingFaceTB/SmolLM2-360M
+            revision: 3ce05f63c246c44616da500b47b01f082f4d3bcc
+          - slug: smollm2-360m-instruct
+            model: HuggingFaceTB/SmolLM2-360M-Instruct
+            revision: 4873f67095301d304753fae05bc09ec766634e50
+          - slug: qwen25-05b-base
+            model: Qwen/Qwen2.5-0.5B
+            revision: 2630d3d2321bc1f1878f702166d1b2af019a7310
+          - slug: qwen25-05b-instruct
+            model: Qwen/Qwen2.5-0.5B-Instruct
+            revision: a8b602d9dafd3a75d382e62757d83d89fca3be54
+          - slug: qwen25-15b-base
+            model: Qwen/Qwen2.5-1.5B
+            revision: e5dfabbcffd9b0c7b31d89b82c5a6b72e663f32c
+          - slug: qwen25-15b-instruct
+            model: Qwen/Qwen2.5-1.5B-Instruct
+            revision: 5fee7c4ed634dc66c6e318c8ac2897b8b9154536
+          - slug: qwen25-3b-base
+            model: Qwen/Qwen2.5-3B
+            revision: e4aa5ac50aa507415cda96cc99eb77ad0a3d2d34
+          - slug: qwen25-3b-instruct
+            model: Qwen/Qwen2.5-3B-Instruct
+            revision: 82f42baa094a9600e39ccd80d34058aeeb3abbc1
+          - slug: falcon3-1b-instruct
+            model: tiiuae/Falcon3-1B-Instruct
+            revision: 27dd70ccb22fd3cc71c5adbc95eb670455afff3d
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/gmr-pilot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy safetensors huggingface_hub
+      - name: Synthetic correctness test
+        run: python research/gmr/gmr_fixed_head.py --self-test
+      - name: Run fixed8 high-precision exact revision
+        run: |
+          python research/gmr/gmr_fixed_head.py \
+            --model-id "${{ matrix.model }}" \
+            --revision "${{ matrix.revision }}" \
+            --num-windows 5 \
+            --sketch-dim 64 \
+            --probe-seeds 3 \
+            --null-samples 12 \
+            --givens-sweeps 16 \
+            --cache-dir "$RUNNER_TEMP/hf-cache" \
+            --output-dir "artifacts/${{ matrix.slug }}"
+      - name: Record exact protocol
+        if: always()
+        run: |
+          mkdir -p "artifacts/${{ matrix.slug }}"
+          printf '{"model_id":"%s","revision":"%s","head_budget":8,"path_count":81,"sketch_dim":64,"num_windows":5,"probe_seeds":3,"null_samples":12,"givens_sweeps":16}\n' \
+            "${{ matrix.model }}" "${{ matrix.revision }}" \
+            > "artifacts/${{ matrix.slug }}/run_spec.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gmr-fixed8-s64-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    if: always()
+    needs: panel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gmr-fixed8-s64-*
+          path: downloaded
+      - name: Aggregate metrics
+        run: |
+          python - <<'PY'
+          import csv, json
+          from pathlib import Path
+          rows=[]; fields=[]; inventory=[]
+          for file in sorted(Path('downloaded').rglob('metrics.csv')):
+              with file.open(newline='') as handle:
+                  local=list(csv.DictReader(handle))
+              spec=file.parent/'run_spec.json'
+              meta=json.loads(spec.read_text()) if spec.exists() else {}
+              for row in local:
+                  item={**meta,**row,'artifact_path':str(file.parent)}
+                  rows.append(item)
+                  for key in item:
+                      if key not in fields: fields.append(key)
+              inventory.append({**meta,'rows':len(local),'path':str(file.parent)})
+          out=Path('combined'); out.mkdir()
+          if rows:
+              with (out/'gmr_fixed8_s64_metrics.csv').open('w',newline='') as handle:
+                  writer=csv.DictWriter(handle,fieldnames=fields)
+                  writer.writeheader(); writer.writerows(rows)
+          (out/'inventory.json').write_text(json.dumps(inventory,indent=2))
+          print(json.dumps(inventory,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gmr-fixed8-s64-combined-${{ github.run_id }}
+          path: combined
+          retention-days: 30
