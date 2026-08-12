@@ -1,0 +1,62 @@
+name: GMR v0.4 full-dimensional null pilot
+
+on:
+  push:
+    branches:
+      - agent/gmr-qwen-pilot
+    paths:
+      - "research/gmr/gmr_v04.py"
+      - ".github/workflows/gmr-v04-qwen-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  qwen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: group_conjugacy
+            slug: group
+          - mode: gqa_factor
+            slug: factor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy
+      - run: python research/gmr/gmr_v04.py --self-test
+      - name: Run GMR v0.4 Qwen3-0.6B pilot
+        env:
+          HF_HOME: /tmp/hf-v04-${{ matrix.slug }}
+        run: |
+          python research/gmr/gmr_v04.py \
+            --model-id Qwen/Qwen3-0.6B \
+            --output "gmr-v04/qwen3-0.6b-${{ matrix.slug }}" \
+            --cache "$HF_HOME" \
+            --num-windows 5 \
+            --probe-dim 16 \
+            --probe-seeds 3 \
+            --reference-nulls 12 \
+            --calibration-nulls 12 \
+            --butterfly-rounds 10 \
+            --null-mode "${{ matrix.mode }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmr-v04-qwen3-0.6b-${{ matrix.slug }}
+          path: gmr-v04/qwen3-0.6b-${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 7
