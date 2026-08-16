@@ -1,0 +1,122 @@
+name: RUN01 Nemotron 3.5 Lightning static v1.1 MTP separated
+
+on:
+  push:
+    branches: [agent/run01-teg-gmr]
+    paths:
+      - ".github/workflows/run01-lightning-static-v1-1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run01-lightning-static-v1-1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lightning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1800"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/run01-teg-gmr
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          df -h
+          free -h
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install streaming numerical stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy scipy pandas
+      - name: Resolve pinned revision and build v1.1 extractor
+        id: revision
+        run: |
+          REVISION=$(python -c 'import json; print(json.load(open("research/run01/layouts/nemotron-3.5-lightning-30b-a3b/layout.json"))["sha"])')
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+          cp research/run01/run01_static_gmr.py /tmp/run01_static_gmr_v1_1.py
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/run01_static_gmr_v1_1.py')
+          text = p.read_text()
+          old = '"multimodal_projector", "mm_projector", "patch_embed",'
+          new = '"multimodal_projector", "mm_projector", "patch_embed", "mtp",'
+          if old not in text:
+              raise RuntimeError('Expected v1 boundary pattern not found')
+          text = text.replace(old, new, 1)
+          text = text.replace('"schema": "run01-static-gmr-v1"', '"schema": "run01-static-gmr-v1.1-mtp-separated"', 1)
+          p.write_text(text)
+          PY
+          python -m py_compile /tmp/run01_static_gmr_v1_1.py
+      - name: Corrected static HA-OFF extraction
+        run: |
+          python /tmp/run01_static_gmr_v1_1.py \
+            --model-id nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 \
+            --revision "${{ steps.revision.outputs.revision }}" \
+            --output-dir artifacts/nemotron-3.5-lightning-30b-a3b/static \
+            --sketch-dim 12 \
+            --word-degree 2 \
+            --flatness-degree 3 \
+            --relation-vectors 16
+      - name: Verify MTP separation and completeness
+        run: |
+          python - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          root = Path('artifacts/nemotron-3.5-lightning-30b-a3b/static')
+          manifest = json.loads((root / 'manifest.json').read_text())
+          summaries = json.loads((root / 'layer_summary.json').read_text())
+          rows = list(csv.DictReader((root / 'tensor_inventory.csv').open()))
+          assert manifest['schema'] == 'run01-static-gmr-v1.1-mtp-separated'
+          assert manifest['revision'] == '${{ steps.revision.outputs.revision }}'
+          assert manifest['ha_enabled'] is False
+          assert manifest['declared_num_hidden_layers'] == 52
+          assert len(manifest['observed_layers']) == len(summaries) == 52
+          assert not any('mtp' in row['name'].lower() for row in rows)
+          assert manifest['tensor_count'] == len(rows)
+          assert (root / 'static_atlas.npz').exists()
+          assert len(list((root / 'layers').glob('layer_*.npz'))) == 52
+          print(json.dumps({
+              'schema': manifest['schema'],
+              'revision': manifest['revision'],
+              'layers': len(summaries),
+              'tensors': manifest['tensor_count'],
+              'elapsed': manifest['elapsed_seconds'],
+              'mtp_hits': 0,
+          }, indent=2))
+          PY
+      - name: Preserve reproducibility
+        if: always()
+        run: |
+          mkdir -p artifacts/nemotron-3.5-lightning-30b-a3b/reproducibility
+          cp /tmp/run01_static_gmr_v1_1.py artifacts/nemotron-3.5-lightning-30b-a3b/reproducibility/ || true
+          cp research/run01/layouts/nemotron-3.5-lightning-30b-a3b/layout.json artifacts/nemotron-3.5-lightning-30b-a3b/reproducibility/ || true
+          cp research/run01/layouts/nemotron-3.5-lightning-30b-a3b/config.json artifacts/nemotron-3.5-lightning-30b-a3b/reproducibility/ || true
+      - name: Inventory
+        if: always()
+        run: |
+          find artifacts/nemotron-3.5-lightning-30b-a3b -type f -printf '%p %s bytes\n' | sort | tail -200 || true
+          df -h
+          free -h
+      - name: Upload corrected Lightning result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run01-main-static-v1-1-nemotron-3.5-lightning-30b-a3b
+          path: artifacts/nemotron-3.5-lightning-30b-a3b
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 6
