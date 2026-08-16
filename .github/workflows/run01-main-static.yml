@@ -1,0 +1,113 @@
+name: RUN01 main cohort static GMR
+
+on:
+  push:
+    branches: [agent/run01-teg-gmr]
+    paths:
+      - ".github/workflows/run01-main-static.yml"
+      - "research/run01/run01_static_gmr.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run01-main-static-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  main_static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: openbmb/MiniCPM5-1B
+            slug: minicpm5-1b
+          - id: google/gemma-4-12B-it
+            slug: gemma4-12b-it
+          - id: nvidia/NVIDIA-Nemotron-Nano-12B-v2
+            slug: nemotron-nano-12b-v2
+          - id: Qwen/Qwen3.8-27B
+            slug: qwen3.8-27b
+          - id: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+            slug: nemotron-3.5-lightning-30b-a3b
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1800"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/run01-teg-gmr
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          df -h
+          free -h
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install streaming numerical stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy scipy pandas
+      - name: Resolve pinned checkpoint revision
+        id: revision
+        env:
+          LAYOUT: research/run01/layouts/${{ matrix.slug }}/layout.json
+        run: |
+          REVISION=$(python -c 'import json,os; print(json.load(open(os.environ["LAYOUT"]))["sha"])')
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+          echo "$REVISION"
+      - name: Static HA-OFF TEG GMR extraction
+        run: |
+          python research/run01/run01_static_gmr.py \
+            --model-id "${{ matrix.id }}" \
+            --revision "${{ steps.revision.outputs.revision }}" \
+            --output-dir "artifacts/${{ matrix.slug }}/static" \
+            --sketch-dim 12 \
+            --word-degree 2 \
+            --flatness-degree 3 \
+            --relation-vectors 16
+      - name: Verify mathematical artifacts
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('artifacts/${{ matrix.slug }}/static')
+          manifest=json.loads((root/'manifest.json').read_text())
+          summaries=json.loads((root/'layer_summary.json').read_text())
+          assert manifest['revision'] == '${{ steps.revision.outputs.revision }}'
+          assert manifest['ha_enabled'] is False
+          assert len(summaries) == len(manifest['observed_layers']) > 0
+          assert (root/'static_atlas.npz').exists()
+          assert list((root/'layers').glob('layer_*.npz'))
+          print(json.dumps({'model':manifest['model_id'],'revision':manifest['revision'],'layers':len(summaries),'tensors':manifest['tensor_count'],'elapsed':manifest['elapsed_seconds']},indent=2))
+          PY
+      - name: Preserve reproducibility source and exact layout
+        if: always()
+        run: |
+          mkdir -p artifacts/${{ matrix.slug }}/reproducibility
+          cp research/run01/run01_static_gmr.py artifacts/${{ matrix.slug }}/reproducibility/ || true
+          cp research/run01/layouts/${{ matrix.slug }}/layout.json artifacts/${{ matrix.slug }}/reproducibility/ || true
+          cp research/run01/layouts/${{ matrix.slug }}/config.json artifacts/${{ matrix.slug }}/reproducibility/ || true
+      - name: Inventory
+        if: always()
+        run: |
+          find artifacts/${{ matrix.slug }} -type f -printf '%p %s bytes\n' | sort | tail -200 || true
+          df -h
+          free -h
+      - name: Upload complete main static result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run01-main-static-${{ matrix.slug }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 6
