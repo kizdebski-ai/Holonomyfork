@@ -1,0 +1,83 @@
+name: RUN01 Gemma4 static remote range
+
+on:
+  push:
+    branches: [agent/run01-teg-gmr]
+    paths:
+      - ".github/workflows/run01-gemma4-static-range.yml"
+      - "research/run01/run01_static_gmr_remote_range.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run01-gemma4-static-range-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gemma4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1800"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/run01-teg-gmr
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install range-streaming stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install huggingface_hub safetensors numpy scipy pandas fsspec
+      - name: Resolve exact revision
+        id: revision
+        run: |
+          REVISION=$(python -c 'import json; print(json.load(open("research/run01/layouts/gemma4-12b-it/layout.json"))["sha"])')
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+      - name: Remote-range static HA-OFF extraction
+        run: |
+          python research/run01/run01_static_gmr_remote_range.py \
+            --model-id google/gemma-4-12B-it \
+            --revision "${{ steps.revision.outputs.revision }}" \
+            --output-dir artifacts/gemma4-12b-it/static \
+            --sketch-dim 12 \
+            --word-degree 2 \
+            --flatness-degree 3 \
+            --relation-vectors 16
+      - name: Verify result
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('artifacts/gemma4-12b-it/static')
+          manifest=json.loads((root/'manifest.json').read_text())
+          assert manifest['ha_enabled'] is False
+          assert manifest['revision']=='${{ steps.revision.outputs.revision }}'
+          assert (root/'static_atlas.npz').exists()
+          print(json.dumps({'model':manifest['model_id'],'layers':len(manifest['observed_layers']),'tensors':manifest['tensor_count'],'elapsed':manifest['elapsed_seconds']},indent=2))
+          PY
+      - name: Preserve reproducibility
+        if: always()
+        run: |
+          mkdir -p artifacts/gemma4-12b-it/reproducibility
+          cp research/run01/run01_static_gmr.py artifacts/gemma4-12b-it/reproducibility/ || true
+          cp research/run01/run01_static_gmr_remote_range.py artifacts/gemma4-12b-it/reproducibility/ || true
+          cp research/run01/layouts/gemma4-12b-it/layout.json artifacts/gemma4-12b-it/reproducibility/ || true
+          cp research/run01/layouts/gemma4-12b-it/config.json artifacts/gemma4-12b-it/reproducibility/ || true
+      - name: Upload Gemma4 result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run01-main-static-range-gemma4-12b-it
+          path: artifacts/gemma4-12b-it
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 6
