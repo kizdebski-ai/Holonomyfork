@@ -1,0 +1,45 @@
+name: Qwen3.5 family layout probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [agent/qwen35-38-frozen-atlas]
+    paths:
+      - "research/core_atlas_qwen35/probe_layout.py"
+      - ".github/workflows/qwen35-layout-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - Qwen/Qwen3.5-27B
+          - Qwen/Qwen3.6-27B
+          - Qwen/Qwen3.8-27B
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/qwen35-38-frozen-atlas
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade huggingface_hub
+      - name: Probe config and index
+        run: |
+          slug="${{ matrix.model }}"
+          slug="${slug//\//__}"
+          mkdir -p artifacts/layout
+          python research/core_atlas_qwen35/probe_layout.py \
+            --model-id "${{ matrix.model }}" \
+            --output "artifacts/layout/${slug}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwen35-layout-${{ strategy.job-index }}-${{ github.run_id }}
+          path: artifacts/layout
+          retention-days: 30
