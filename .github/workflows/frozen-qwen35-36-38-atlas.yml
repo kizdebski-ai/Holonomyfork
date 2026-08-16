@@ -1,0 +1,366 @@
+name: Frozen Core Atlas Qwen 3.5 3.6 3.8
+
+on:
+  push:
+    branches: [agent/core-atlas-qwen3-14b]
+    paths:
+      - ".github/workflows/frozen-qwen35-36-38-atlas.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  HF_HUB_DISABLE_XET: "1"
+  HF_HUB_DOWNLOAD_TIMEOUT: "1800"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+
+jobs:
+  atlas:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model_id: Qwen/Qwen3.5-27B
+            slug: qwen3.5-27b
+          - model_id: Qwen/Qwen3.6-27B
+            slug: qwen3.6-27b
+          - model_id: Qwen/Qwen3.8-27B
+            slug: qwen3.8-27b
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/core-atlas-qwen3-14b
+          fetch-depth: 1
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          df -h
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Materialize frozen source
+        run: |
+          base64 -d research/core_atlas/core_atlas.py.gz.b64 | gzip -d > research/core_atlas/core_atlas.py
+          python -m py_compile research/core_atlas/core_atlas.py research/core_atlas/probe_robustness.py
+      - name: Install numerical stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install numpy pandas scipy matplotlib safetensors huggingface_hub
+      - name: Run frozen Core Atlas
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/${{ matrix.slug }}/core
+          python research/core_atlas/core_atlas.py \
+            --model-id "${{ matrix.model_id }}" \
+            --output-dir artifacts/${{ matrix.slug }}/core \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            2>&1 | tee artifacts/${{ matrix.slug }}/core_run.log
+      - name: Compute architecture-normalized audit layers
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('artifacts/${{ matrix.slug }}/core')
+          candidates = list(root.rglob('summary.json')) + list(root.rglob('manifest.json'))
+          layers = None
+          for path in candidates:
+              try:
+                  obj = json.loads(path.read_text())
+              except Exception:
+                  continue
+              for keypath in [('architecture','layers'),('architecture','num_hidden_layers'),('num_hidden_layers',)]:
+                  cur = obj
+                  try:
+                      for key in keypath: cur = cur[key]
+                      layers = int(cur)
+                      break
+                  except Exception:
+                      pass
+              if layers: break
+          if not layers:
+              cfgs = list(Path('${{ runner.temp }}/hf-cache').rglob('config.json'))
+              for path in cfgs:
+                  try:
+                      cfg = json.loads(path.read_text())
+                      text = cfg.get('text_config', cfg)
+                      layers = int(text.get('num_hidden_layers'))
+                      if layers: break
+                  except Exception:
+                      pass
+          if not layers:
+              raise SystemExit('Could not infer layer count')
+          anchors = [0.15, 0.475, 0.95]
+          selected = set()
+          for fraction in anchors:
+              center = round((layers - 1) * fraction)
+              selected.update(max(0, min(layers - 1, center + delta)) for delta in (-1,0,1))
+          text = ','.join(map(str, sorted(selected)))
+          Path('audit_layers.txt').write_text(text)
+          Path('audit_protocol.json').write_text(json.dumps({
+              'frozen_reference_layers_40': [5,6,7,18,19,20,37,38,39],
+              'mapping': 'normalized_depth anchors 0.15,0.475,0.95 with +/-1 neighborhood',
+              'num_hidden_layers': layers,
+              'selected_layers': sorted(selected),
+          }, indent=2))
+          print(text)
+          PY
+      - name: Run frozen robustness audit
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/${{ matrix.slug }}/audit
+          PYTHONPATH="$PWD" python research/core_atlas/probe_robustness.py \
+            --model-id "${{ matrix.model_id }}" \
+            --output-dir artifacts/${{ matrix.slug }}/audit \
+            --cache-dir "${{ runner.temp }}/hf-cache" \
+            --batch-seeds 8 \
+            --sequence-length 4 \
+            --selected-layers "$(cat audit_layers.txt)" \
+            2>&1 | tee artifacts/${{ matrix.slug }}/audit_run.log
+          cp audit_protocol.json artifacts/${{ matrix.slug }}/audit/
+      - name: Build compact research package
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json, shutil
+          src = Path('artifacts/${{ matrix.slug }}')
+          dst = Path('compact/${{ matrix.slug }}')
+          dst.mkdir(parents=True, exist_ok=True)
+          keep_ext = {'.png','.jpg','.jpeg','.svg','.html','.csv','.json','.md','.txt','.log'}
+          copied=[]
+          for path in src.rglob('*'):
+              if not path.is_file() or path.suffix.lower() not in keep_ext:
+                  continue
+              rel = path.relative_to(src)
+              target = dst / rel
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(path, target)
+              copied.append({'path': str(rel), 'bytes': path.stat().st_size})
+          for source in [Path('research/core_atlas/README.md'), Path('research/core_atlas/core_atlas.py'), Path('research/core_atlas/probe_robustness.py')]:
+              if source.exists():
+                  target = dst/'source'/source.name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(source,target)
+          (dst/'compact_manifest.json').write_text(json.dumps({
+              'model_id':'${{ matrix.model_id }}', 'slug':'${{ matrix.slug }}',
+              'workflow_run':'${{ github.run_id }}', 'files':copied
+          }, indent=2))
+          PY
+      - name: Upload raw Core Atlas
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-core-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}/core
+          retention-days: 30
+          compression-level: 3
+      - name: Upload raw robustness audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-audit-${{ matrix.slug }}-${{ github.run_id }}
+          path: artifacts/${{ matrix.slug }}/audit
+          retention-days: 30
+          compression-level: 6
+      - name: Upload compact package
+        uses: actions/upload-artifact@v4
+        with:
+          name: compact-${{ matrix.slug }}
+          path: compact/${{ matrix.slug }}
+          retention-days: 30
+          compression-level: 6
+
+  aggregate:
+    needs: atlas
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/core-atlas-qwen3-14b
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install analysis stack
+        run: python -m pip install numpy pandas scipy matplotlib
+      - name: Download compact model packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: compact-*
+          path: compact_models
+          merge-multiple: true
+      - name: Build frozen cross-generation comparison
+        run: |
+          cat > /tmp/compare.py <<'PY'
+          from pathlib import Path
+          import json, math, shutil, zipfile
+          import numpy as np
+          import pandas as pd
+          import matplotlib.pyplot as plt
+          from scipy.interpolate import interp1d
+          from scipy.stats import spearmanr
+
+          ROOT=Path('compact_models')
+          OUT=Path('frozen_qwen_generation_comparison')
+          OUT.mkdir(parents=True, exist_ok=True)
+          model_dirs=sorted([p for p in ROOT.iterdir() if p.is_dir()])
+          records=[]
+          profiles={}
+          audits={}
+          inventories=[]
+          def find_one(root,names):
+              for name in names:
+                  hits=list(root.rglob(name))
+                  if hits: return hits[0]
+              return None
+          for model_dir in model_dirs:
+              manifest=find_one(model_dir,['compact_manifest.json'])
+              meta=json.loads(manifest.read_text()) if manifest else {'slug':model_dir.name,'model_id':model_dir.name}
+              slug=meta.get('slug',model_dir.name); model_id=meta.get('model_id',slug)
+              metric_path=find_one(model_dir,['layer_metrics.csv','metrics.csv'])
+              if metric_path:
+                  frame=pd.read_csv(metric_path)
+                  layer_col=next((c for c in frame.columns if c.lower() in {'layer','layer_index','layer_idx'}),frame.columns[0])
+                  numeric=[c for c in frame.columns if c!=layer_col and pd.api.types.is_numeric_dtype(frame[c])]
+                  profiles[slug]=(frame,layer_col,numeric)
+                  for c in numeric:
+                      values=frame[c].replace([np.inf,-np.inf],np.nan).dropna().to_numpy(float)
+                      if len(values):
+                          records.append({'slug':slug,'model_id':model_id,'metric':c,'mean':float(np.mean(values)),'std':float(np.std(values)),'min':float(np.min(values)),'max':float(np.max(values)),'range':float(np.ptp(values))})
+              audit_path=find_one(model_dir,['propagation.csv'])
+              if audit_path:
+                  af=pd.read_csv(audit_path)
+                  audits[slug]=af
+              for path in model_dir.rglob('*'):
+                  if path.is_file(): inventories.append({'slug':slug,'path':str(path.relative_to(model_dir)),'bytes':path.stat().st_size})
+              target=OUT/'models'/slug
+              if target.exists(): shutil.rmtree(target)
+              shutil.copytree(model_dir,target)
+          pd.DataFrame(records).to_csv(OUT/'model_metric_summary.csv',index=False)
+          pd.DataFrame(inventories).to_csv(OUT/'file_inventory.csv',index=False)
+
+          # Common profile metrics, compared without collapsing to one scalar.
+          common=None
+          for _,(_,_,cols) in profiles.items(): common=set(cols) if common is None else common & set(cols)
+          common=sorted(common or [])
+          grid=np.linspace(0,1,256)
+          comparison_rows=[]
+          figures=[]
+          for metric in common:
+              curves={}
+              for slug,(frame,layer_col,_) in profiles.items():
+                  x=frame[layer_col].to_numpy(float)
+                  x=(x-x.min())/max(x.max()-x.min(),1)
+                  y=frame[metric].to_numpy(float)
+                  mask=np.isfinite(x)&np.isfinite(y)
+                  if mask.sum()<3: continue
+                  curves[slug]=interp1d(x[mask],y[mask],kind='linear',fill_value='extrapolate')(grid)
+              if len(curves)<2: continue
+              safe=''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in metric)[:100]
+              fig,ax=plt.subplots(figsize=(11,6))
+              for slug,y in curves.items(): ax.plot(grid,y,label=slug)
+              ax.set_xlabel('Znormalizowana głębokość')
+              ax.set_ylabel(metric)
+              ax.set_title(f'Zamrożony profil przez generacje: {metric}')
+              ax.legend(); fig.tight_layout()
+              path=OUT/f'profile_{safe}.png'; fig.savefig(path,dpi=180,bbox_inches='tight'); plt.close(fig); figures.append(path.name)
+              slugs=sorted(curves)
+              for i,a in enumerate(slugs):
+                  for b in slugs[i+1:]:
+                      ya,yb=curves[a],curves[b]
+                      pear=float(np.corrcoef(ya,yb)[0,1]) if np.std(ya)>0 and np.std(yb)>0 else np.nan
+                      spear=float(spearmanr(ya,yb).statistic) if np.std(ya)>0 and np.std(yb)>0 else np.nan
+                      nrm=float(np.linalg.norm(ya-yb)/(np.linalg.norm(ya)+np.linalg.norm(yb)+1e-12))
+                      comparison_rows.append({'metric':metric,'model_a':a,'model_b':b,'pearson_profile':pear,'spearman_profile':spear,'normalized_l2':nrm})
+          comp=pd.DataFrame(comparison_rows)
+          comp.to_csv(OUT/'pairwise_profile_comparison.csv',index=False)
+
+          # Multi-metric transition atlas: robustly standardized within each metric/model.
+          selected=[]
+          if not comp.empty:
+              ranked=(comp.groupby('metric')['normalized_l2'].mean().sort_values(ascending=False))
+              selected=list(ranked.head(18).index)
+          elif common: selected=common[:18]
+          if selected:
+              rows=[]; labels=[]
+              for metric in selected:
+                  for slug,(frame,layer_col,_) in profiles.items():
+                      if metric not in frame: continue
+                      x=frame[layer_col].to_numpy(float); x=(x-x.min())/max(x.max()-x.min(),1)
+                      y=frame[metric].to_numpy(float); mask=np.isfinite(x)&np.isfinite(y)
+                      if mask.sum()<3: continue
+                      yi=interp1d(x[mask],y[mask],fill_value='extrapolate')(grid)
+                      med=np.median(yi); mad=np.median(np.abs(yi-med))+1e-12
+                      rows.append((yi-med)/(1.4826*mad)); labels.append(f'{slug} | {metric}')
+              if rows:
+                  arr=np.asarray(rows)
+                  fig,ax=plt.subplots(figsize=(14,max(7,0.25*len(rows))))
+                  im=ax.imshow(arr,aspect='auto',interpolation='nearest',vmin=-4,vmax=4)
+                  ax.set_yticks(np.arange(len(labels)),labels=labels,fontsize=7)
+                  ax.set_xticks(np.linspace(0,255,6),labels=[f'{v:.1f}' for v in np.linspace(0,1,6)])
+                  ax.set_xlabel('Znormalizowana głębokość'); ax.set_title('Wielometryczny atlas przejść — zamrożony workflow')
+                  fig.colorbar(im,ax=ax,label='Robust z-score w obrębie profilu')
+                  fig.tight_layout(); fig.savefig(OUT/'multimetric_transition_atlas.png',dpi=190,bbox_inches='tight'); plt.close(fig)
+
+          # Robustness audit overlays.
+          if audits:
+              fig,ax=plt.subplots(figsize=(12,6))
+              for slug,af in audits.items():
+                  if {'layer','rms_ratio'}<=set(af.columns):
+                      g=af.groupby('layer').rms_ratio.mean(); x=g.index.to_numpy(float); x=x/max(x.max(),1)
+                      ax.plot(x,g.values,marker='o',markersize=3,label=slug)
+              ax.set_yscale('log'); ax.set_xlabel('Znormalizowana głębokość'); ax.set_ylabel('Średni RMS po/przed blokiem')
+              ax.set_title('Odporność propagowanego instrumentu — trzy generacje'); ax.legend(); fig.tight_layout()
+              fig.savefig(OUT/'probe_rms_ratio_generations.png',dpi=190,bbox_inches='tight'); plt.close(fig)
+
+          # Automated evidence ledger, not a claim of capability.
+          report=['# Zamrożony Core Atlas: Qwen3.5 → Qwen3.6 → Qwen3.8 (27B)','',
+          'Ten run celowo zachowuje matematykę i instrument poprzedniego etapu. Nie interpretuje wyników jako miary jakości ani jako pełnego atlasu nowoczesnego RL.','',
+          '## Modele','']
+          for d in model_dirs:
+              m=find_one(d,['compact_manifest.json']); obj=json.loads(m.read_text()) if m else {'slug':d.name,'model_id':d.name}
+              report.append(f"- `{obj.get('model_id')}` (`{obj.get('slug')}`)")
+          report += ['', '## Artefakty', f'- Wspólne profile liczbowe: {len(common)}', f'- Wygenerowane wykresy profili: {len(figures)}', '- Pełne per-model PNG/HTML/CSV/JSON zachowano w `models/`.','',
+          '## Reguły interpretacji','',
+          '- Zbieżność profilu między generacjami oznacza trwałość danego widoku pod skokiem generacyjnym, nie automatycznie związek z capability.',
+          '- Rozbieżność może oznaczać zmianę architektury, treningu, instrumentu albo rzeczywistą reorganizację; wymaga powrotu do natywnego obiektu.',
+          '- Propagowane stany są off-manifold i służą jako kontrolowany instrument, nie jako naturalny językowy rollout.',
+          '- Najważniejsze są całe profile i macierze, nie ich pojedyncze średnie.','']
+          if not comp.empty:
+              stable=comp.groupby('metric').normalized_l2.mean().sort_values().head(12)
+              changing=comp.groupby('metric').normalized_l2.mean().sort_values(ascending=False).head(12)
+              report += ['## Najbardziej trwałe profile według znormalizowanej odległości','']+[f'- `{k}`: {v:.6g}' for k,v in stable.items()]
+              report += ['', '## Najbardziej zmienne profile między generacjami','']+[f'- `{k}`: {v:.6g}' for k,v in changing.items()]
+          (OUT/'AUTO_REPORT.md').write_text('\n'.join(report),encoding='utf-8')
+          (OUT/'analysis_manifest.json').write_text(json.dumps({'models':[p.name for p in model_dirs],'common_metrics':common,'profile_figures':figures},indent=2))
+          with zipfile.ZipFile('frozen_qwen35_36_38_comparison.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for path in OUT.rglob('*'):
+                  if path.is_file(): z.write(path,path.relative_to(OUT.parent))
+          PY
+          python /tmp/compare.py
+      - name: Commit compact comparison for retrieval
+        run: |
+          mkdir -p research/results/frozen_qwen35_36_38
+          cp frozen_qwen35_36_38_comparison.zip research/results/frozen_qwen35_36_38/latest.zip
+          cp frozen_qwen_generation_comparison/AUTO_REPORT.md research/results/frozen_qwen35_36_38/AUTO_REPORT.md
+          cp frozen_qwen_generation_comparison/analysis_manifest.json research/results/frozen_qwen35_36_38/analysis_manifest.json
+          git config user.name "core-atlas-bot"
+          git config user.email "core-atlas-bot@users.noreply.github.com"
+          git add -f research/results/frozen_qwen35_36_38
+          git commit -m "Add frozen Qwen3.5-3.8 Core Atlas comparison" || true
+          git push origin HEAD:agent/core-atlas-qwen3-14b
+      - name: Upload combined comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: frozen-qwen35-36-38-comparison-${{ github.run_id }}
+          path: |
+            frozen_qwen35_36_38_comparison.zip
+            frozen_qwen_generation_comparison
+          retention-days: 30
+          compression-level: 3
