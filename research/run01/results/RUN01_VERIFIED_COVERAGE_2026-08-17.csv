@@ -1,0 +1,18 @@
+branch,scope,status,meaning
+Exact checkpoint provenance and tensor inventory,10/10 models,PASS,"Pinned revisions, inventory, layer counts and boundaries independently validated."
+Static canonical role field,"10/10 models, 352 layers",PASS_WITH_CONTROLLED_LOSS,13 role aggregates with 12x12 two-sided CountSketch; head/expert/fibre identity is not retained.
+Architecture-native typed endpoint complex,10 models,PARTIAL,"Role types are common, but native endpoint fibres and exact legal compositions were not materialized per head/expert."
+Degree-2 word GMR / GNS / relation probes,10/10 models,PASS_AS_SURROGATE,Exact inside the declared sketched generator representation and word truncation.
+Matched orientation null ensemble,"10 models, 352 layers",PASS,32 deterministic singular-spectrum-preserving relative-orientation nulls per layer.
+Orthogonal gauge audit,10 models,PASS,Word-kernel invariance under simultaneous orthogonal conjugation.
+General-linear gauge audit,10 models,PASS_WITH_INDUCED_METRIC,Naive Euclidean Gram drifts; pullback metric restores invariance numerically.
+Flatness / finite closure,352 layers,NOT_ESTABLISHED,All closures hit the 144-dimensional sketch ambient; saturation cannot certify source algebra flatness.
+Pμ occupancy,5/5 Pμ models,PASS_WITH_CONTROLLED_LOSS,"Two frozen prompt panels, 3 shared projection seeds; narrow instrument, not natural task distribution."
+Pμ Sequential GMR,5/5 Pμ models,PASS_WITH_CONTROLLED_LOSS,Correct Chen signatures through level 3 on finite greedy open trajectories; not holonomy.
+Pμ Behavioral Hankel,5/5 Pμ models,PASS_AS_FINITE_INSTRUMENT,"Two-event alphabet, five observables, degree 2; no rank saturation observed."
+State augmentation,Pμ,PARTIAL_OBSERVABLE_AUGMENTATION,Five observables tested; cache/memory-state augmentation was not captured.
+MAIN dynamic trajectories,0/5 MAIN models,EXPLICIT_NOT_RUN,Not imputed. RUN01 uses MAIN for broad static transmodel coverage and Pμ for dynamic instrument development.
+HA / closed-loop holonomy,all models,OFF_BY_CONTRACT,HA-OFF verified. No negative claim about holonomy; open-path signatures remain separate.
+Matched weight edits / +epsilon -epsilon,Pμ.1,DEFERRED_NEXT_PHASE,"Intervention phase, not observational RUN01."
+Capability gate G5,all models,NOT_ATTEMPTED,No capability claim or benchmark regression.
+Visualization,all accepted results,DEFERRED,Numerical freeze precedes visual stage.
