@@ -1,0 +1,111 @@
+{
+  "schema": "run01-verified-repo-summary-v1",
+  "freeze_date": "2026-08-17",
+  "status": "PASS",
+  "phase": "RUN01_OBSERVATIONAL_NUMERICAL_FREEZE_COMPLETE__VISUALIZATION_DEFERRED",
+  "ready_for_visualization": true,
+  "scope": {
+    "static_models": 10,
+    "static_layers": 352,
+    "dynamic_Pmicro_models": 5,
+    "MAIN_dynamic_models": 0
+  },
+  "execution": {
+    "lightning_run_id": 31975007761,
+    "lightning_job_id": 95233034225,
+    "lightning_artifact_id": 9271759242,
+    "Pmicro_v1_2_run_id": 31987693924,
+    "Pmicro_v1_2_workflow_commit": "0a6c950ba36d253323944af9a1725ff057ae3bd7",
+    "github_artifact_digests_match_local": true,
+    "hf_jobs": "NOT_USED_HTTP_402; checkpoint repos/revisions verified, reruns executed through GitHub Actions"
+  },
+  "integrity": {
+    "top_level_packets_all_match": true,
+    "internal_manifests_all_pass": true,
+    "balanced_v3_tests": "36/36 PASS",
+    "transfer_pack_tests": "11/11 PASS",
+    "accepted_static_models": 10,
+    "accepted_static_layers": 352,
+    "accepted_dynamic_models": 5,
+    "all_static_integrity_pass": true,
+    "all_dynamic_integrity_pass": true,
+    "pmicro_static_replay_5_of_5": true,
+    "max_word_gram_recompute_abs": 2.9784727240134146e-08,
+    "min_word_gram_eigenvalue": -2.263855195353325e-15
+  },
+  "repairs": {
+    "lightning_removed_mtp_tensors": 270,
+    "lightning_changed_layers": [
+      0,
+      1
+    ],
+    "lightning_layers_2_to_51_unchanged": true,
+    "Pmicro_v1_1_dynamic_superseded_by": "v1.2 shared projection + canonical Chen signatures",
+    "relation_comparison": "full GNS nullspace projectors reconstructed from word_gram; raw 16-vector bases are noncanonical"
+  },
+  "results": {
+    "null_realizations": 11264,
+    "all_10_models_exceed_all_32_pseudo_nulls_for_both_model_aggregate_metrics": true,
+    "monte_carlo_p_upper": 0.030303030303030304,
+    "gauge": {
+      "orthogonal_kernel_drift_max": 2.1739031153991166e-08,
+      "general_linear_naive_drift_median": 0.7569023007184508,
+      "general_linear_naive_drift_range": [
+        0.29320358951986697,
+        0.9130425637738625
+      ],
+      "general_linear_pullback_metric_drift_max": 2.1739031108495177e-08,
+      "interpretation": "Raw Euclidean word kernels are orthogonal-gauge invariant but not general-linear invariant; the induced pullback metric restores numerical invariance."
+    },
+    "closure": {
+      "layers_reaching_sketch_ambient": 352,
+      "degree3_layers": 324,
+      "degree5_layers": 28,
+      "flatness_status": "NOT_ESTABLISHED",
+      "interpretation": "All layers eventually fill the 144-dimensional sketched ambient, so stabilization is not evidence of source-level algebraic flatness."
+    },
+    "dynamic_ranges": {
+      "panel_occupancy_tv": [
+        0.0003166356861281091,
+        0.0037330279398399085
+      ],
+      "panel_prompt_kernel_cka": [
+        0.9978011055107741,
+        0.9998855951749326
+      ],
+      "seed_occupancy_tv_mean": [
+        0.007903111320047174,
+        0.03468986561347265
+      ],
+      "seed_prompt_kernel_cka_mean": [
+        0.7349947718015067,
+        0.8036430100853784
+      ],
+      "trajectory_seed_kernel_cka_mean": [
+        0.714652411582181,
+        0.8873250242961223
+      ],
+      "occupancy_last_transition_share": [
+        0.7776582837104797,
+        0.9607656002044678
+      ],
+      "occupancy_effective_support": [
+        1.2986568661750073,
+        3.3055386380549083
+      ],
+      "signature_refinement_max_abs": 3.3527612686157227e-08
+    },
+    "hankel_degree_ranks": "1->3->7 for all 5 Pmicro models; no saturation by degree 2",
+    "main_conclusion": "Repeated above-null organization exists, but the atlas is multi-view and not a universal quality scalar."
+  },
+  "explicit_boundaries": [
+    "No capability claim; G5 was not attempted.",
+    "MAIN dynamic hidden-state trajectories were not part of this observational freeze and were not imputed.",
+    "Architecture-native per-head/per-expert typed endpoint fibres were not materialized; the common role field is a controlled surrogate.",
+    "HA is OFF by contract. This is neither positive nor negative evidence about closed-loop holonomy.",
+    "Flatness is not established because every layer reaches the finite sketch ambient.",
+    "Pmicro prompt and event panels are narrow instruments, not natural reasoning/task distributions.",
+    "Matched weight edits and causal +epsilon/-epsilon tests belong to Pmicro.1, not observational RUN01."
+  ],
+  "primary_local_artifact": "RUN01_FINAL_NUMERICAL_FREEZE_2026-08-17.zip"
+}
