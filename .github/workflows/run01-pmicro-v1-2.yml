@@ -1,0 +1,145 @@
+name: RUN01 Pmicro v1.2 shared projection Chen
+
+on:
+  push:
+    branches: [agent/run01-teg-gmr]
+    paths:
+      - ".github/workflows/run01-pmicro-v1-2.yml"
+      - "research/run01/run01_micro_dynamic_v1_2.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run01-pmicro-v1-2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pmicro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: LiquidAI/LFM2.5-230M
+            slug: lfm2.5-230m
+          - id: LiquidAI/LFM2.5-350M
+            slug: lfm2.5-350m
+          - id: ibm-granite/granite-4.0-h-350m
+            slug: granite4-h-350m
+          - id: LiquidAI/LFM2-700M
+            slug: lfm2-700m
+          - id: Qwen/Qwen3.5-0.8B
+            slug: qwen3.5-0.8b
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "1800"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/run01-teg-gmr
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          df -h
+          free -h
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install current numerical/model stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install --upgrade "transformers @ git+https://github.com/huggingface/transformers.git" accelerate huggingface_hub safetensors sentencepiece protobuf numpy scipy pandas
+      - name: Resolve pinned checkpoint revision
+        id: revision
+        env:
+          LAYOUT: research/run01/layouts/${{ matrix.slug }}/layout.json
+        run: |
+          REVISION=$(python -c 'import json,os; print(json.load(open(os.environ["LAYOUT"]))["sha"])')
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+      - name: Materialize corrected static extractor and self-test dynamic v1.2
+        run: |
+          cp research/run01/run01_static_gmr.py /tmp/run01_static_gmr_v1_1.py
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/run01_static_gmr_v1_1.py')
+          text=p.read_text()
+          text=text.replace('"multimodal_projector", "mm_projector", "patch_embed",', '"multimodal_projector", "mm_projector", "patch_embed", "mtp",')
+          text=text.replace('"schema": "run01-static-gmr-v1"', '"schema": "run01-static-gmr-v1.1-mtp-separated"')
+          p.write_text(text)
+          PY
+          python -m py_compile /tmp/run01_static_gmr_v1_1.py research/run01/run01_micro_dynamic_v1_2.py
+          python research/run01/run01_micro_dynamic_v1_2.py --self-test
+      - name: Static HA-OFF GMR extraction v1.1
+        run: |
+          python /tmp/run01_static_gmr_v1_1.py \
+            --model-id "${{ matrix.id }}" \
+            --revision "${{ steps.revision.outputs.revision }}" \
+            --output-dir "artifacts/${{ matrix.slug }}/static" \
+            --sketch-dim 12 \
+            --word-degree 2 \
+            --flatness-degree 3 \
+            --relation-vectors 16
+      - name: Corrected dynamic Pmicro instrument v1.2
+        run: |
+          python research/run01/run01_micro_dynamic_v1_2.py \
+            --model-id "${{ matrix.id }}" \
+            --revision "${{ steps.revision.outputs.revision }}" \
+            --output-dir "artifacts/${{ matrix.slug }}/dynamic_v1_2" \
+            --cache-dir "${{ runner.temp }}/dynamic-hf-cache" \
+            --static-atlas "artifacts/${{ matrix.slug }}/static/static_atlas.npz" \
+            --projection-dim 24 \
+            --projection-seeds 3 \
+            --generation-steps 12 \
+            --hankel-degree 2 \
+            --threads 4
+      - name: Verify corrected dynamic contract
+        run: |
+          python - <<'PY'
+          import json
+          import numpy as np
+          from pathlib import Path
+          root=Path('artifacts/${{ matrix.slug }}')
+          static=json.loads((root/'static/manifest.json').read_text())
+          dynamic=json.loads((root/'dynamic_v1_2/summary_v1_2.json').read_text())
+          arrays=np.load(root/'dynamic_v1_2/dynamic_atlas_v1_2.npz')
+          assert static['ha_enabled'] is False
+          assert dynamic['schema']=='run01-pmicro-dynamic-v1.2-shared-projection-chen'
+          assert dynamic['revision']=='${{ steps.revision.outputs.revision }}'
+          assert dynamic['projection_seeds']==3
+          assert arrays['prompt_projected_states_seeded'].shape[0]==3
+          assert arrays['signature_level3_seeded'].shape[0]==3
+          assert len(dynamic['prompt_panels'])==2
+          assert dynamic['parameter_count'] < 1_000_000_000
+          print(json.dumps({
+            'model': dynamic['model_id'],
+            'layers': len(static['observed_layers']),
+            'seed_kernel_cka': dynamic['prompt_stability']['seed_prompt_kernel_cka_mean'],
+            'panel_kernel_cka': dynamic['prompt_stability']['panel_prompt_kernel_cka'],
+            'hankel': dynamic['behavioral_hankel'][-1],
+          },indent=2))
+          PY
+      - name: Preserve reproducibility
+        if: always()
+        run: |
+          mkdir -p artifacts/${{ matrix.slug }}/reproducibility
+          cp /tmp/run01_static_gmr_v1_1.py artifacts/${{ matrix.slug }}/reproducibility/ || true
+          cp research/run01/run01_micro_dynamic_v1_2.py artifacts/${{ matrix.slug }}/reproducibility/ || true
+          cp research/run01/layouts/${{ matrix.slug }}/layout.json artifacts/${{ matrix.slug }}/reproducibility/ || true
+          cp research/run01/layouts/${{ matrix.slug }}/config.json artifacts/${{ matrix.slug }}/reproducibility/ || true
+      - name: Upload Pmicro v1.2 result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run01-pmicro-v1-2-${{ matrix.slug }}
+          path: artifacts/${{ matrix.slug }}
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 6
