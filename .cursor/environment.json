@@ -1,0 +1,4 @@
+{
+  "name": "Loop Holonomy Deepfake Detection",
+  "install": "bash .cursor/install.sh"
+}
